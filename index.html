@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoWeather | Dashboard Pemantau Cuaca Real-Time</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap');
+        
+        * { box-sizing: border-box; }
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+
+        .gradient-temp {
+            background: linear-gradient(135deg, #1e3a5f 0%, #1d4ed8 50%, #3b82f6 100%);
+        }
+        .card-hover {
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .card-hover:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 28px -8px rgba(59,130,246,0.15);
+        }
+        .spin { animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .fade-in {
+            animation: fadeIn 0.4s ease forwards;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Progress bar */
+        .progress-bar {
+            height: 6px;
+            border-radius: 99px;
+            background: #e2e8f0;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            border-radius: 99px;
+            transition: width 0.8s cubic-bezier(.4,0,.2,1);
+        }
+
+        /* Forecast scroll */
+        .forecast-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: #cbd5e1 transparent;
+        }
+        .forecast-scroll::-webkit-scrollbar { height: 4px; }
+        .forecast-scroll::-webkit-scrollbar-track { background: transparent; }
+        .forecast-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
+
+        /* Tab active state */
+        .tab-btn.active {
+            background: white;
+            color: #1d4ed8;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+        }
+
+        canvas { max-height: 220px; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- HEADER -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="gradient-temp text-white p-2 rounded-xl shadow-md">
+                    <i class="fa-solid fa-cloud-sun text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-slate-900 tracking-tight">GeoWeather</h1>
+                    <p class="text-xs text-slate-500">Data Cuaca Terpercaya & Real-Time</p>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-3">
+                <!-- Location Selector -->
+                <select id="location-select" class="hidden sm:block text-xs border border-slate-200 rounded-lg px-3 py-2 text-slate-600 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200 cursor-pointer font-medium">
+                    <option value="-6.2088,106.8456">📍 Jakarta</option>
+                    <option value="-7.2575,112.7521">📍 Surabaya</option>
+                    <option value="-6.9175,107.6191">📍 Bandung</option>
+                    <option value="-8.6500,115.2167">📍 Bali</option>
+                    <option value="3.5952,98.6722">📍 Medan</option>
+                    <option value="-5.1477,119.4327">📍 Makassar</option>
+                </select>
+
+                <div class="text-right hidden sm:block">
+                    <p class="text-xs text-slate-400">Refresh dalam</p>
+                    <p id="timer-text" class="text-sm font-semibold text-blue-600">30 dtk</p>
+                </div>
+                <button id="refresh-btn" class="cursor-pointer bg-blue-50 hover:bg-blue-100 text-blue-600 px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center space-x-2 border border-blue-100">
+                    <i id="refresh-icon" class="fa-solid fa-arrows-rotate"></i>
+                    <span class="hidden sm:inline">Refresh</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+
+        <!-- ERROR BANNER -->
+        <div id="error-container" class="hidden mb-6 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl flex items-center space-x-3" role="alert">
+            <i class="fa-solid fa-circle-exclamation text-lg shrink-0"></i>
+            <div>
+                <span class="font-bold">Gagal memuat data: </span>
+                <span id="error-message">Koneksi internet terganggu.</span>
+            </div>
+            <button onclick="document.getElementById('error-container').classList.add('hidden')" class="ml-auto text-red-400 hover:text-red-600"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+
+        <!-- HEADER ROW -->
+        <div class="mb-6 flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+            <div>
+                <h2 id="loc-title" class="text-2xl font-bold text-slate-900">Dashboard Cuaca</h2>
+                <p class="text-slate-500 text-sm mt-0.5">Pemantauan langsung dari stasiun otomatis Open-Meteo.</p>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex items-center space-x-2 self-start shadow-xs">
+                <i class="fa-regular fa-clock text-blue-500 text-sm"></i>
+                <span id="live-clock" class="text-sm font-medium text-slate-600">Memuat...</span>
+            </div>
+        </div>
+
+        <!-- SKELETON -->
+        <div id="skeleton-loader">
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 h-32 animate-pulse col-span-2 md:col-span-1">
+                    <div class="h-4 bg-slate-200 rounded w-1/2 mb-3"></div>
+                    <div class="h-10 bg-slate-200 rounded w-2/3"></div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 h-32 animate-pulse">
+                    <div class="h-4 bg-slate-200 rounded w-1/2 mb-3"></div>
+                    <div class="h-10 bg-slate-200 rounded w-2/3"></div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 h-32 animate-pulse">
+                    <div class="h-4 bg-slate-200 rounded w-1/2 mb-3"></div>
+                    <div class="h-10 bg-slate-200 rounded w-2/3"></div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 h-32 animate-pulse">
+                    <div class="h-4 bg-slate-200 rounded w-1/2 mb-3"></div>
+                    <div class="h-10 bg-slate-200 rounded w-2/3"></div>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white rounded-2xl border border-slate-200 h-64 animate-pulse"></div>
+                <div class="bg-white rounded-2xl border border-slate-200 h-64 animate-pulse"></div>
+            </div>
+        </div>
+
+        <!-- DASHBOARD CONTENT -->
+        <div id="dashboard-content" class="hidden fade-in">
+
+            <!-- === STAT CARDS === -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+
+                <!-- Suhu -->
+                <div class="gradient-temp text-white p-5 rounded-2xl shadow-md shadow-blue-200 card-hover col-span-2 md:col-span-1 relative overflow-hidden">
+                    <div class="absolute -right-3 -bottom-3 text-white/10 text-8xl"><i class="fa-solid fa-temperature-half"></i></div>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-blue-200 mb-1">Suhu Udara</p>
+                    <h3 id="temp-val" class="text-5xl font-extrabold tracking-tight">--°</h3>
+                    <p class="text-xs text-blue-200 mt-2">Feels like <span id="feels-like" class="font-semibold text-white">--°C</span></p>
+                </div>
+
+                <!-- Kelembapan -->
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 card-hover">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Kelembapan</p>
+                    <h3 id="humidity-val" class="text-3xl font-bold text-slate-900">--%</h3>
+                    <div class="progress-bar mt-3">
+                        <div id="humidity-bar" class="progress-fill bg-blue-400" style="width:0%"></div>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-1.5" id="humidity-label">—</p>
+                </div>
+
+                <!-- Angin -->
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 card-hover">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Kec. Angin</p>
+                    <h3 id="wind-val" class="text-3xl font-bold text-slate-900">-- <span class="text-lg text-slate-400 font-medium">km/h</span></h3>
+                    <p class="text-xs text-slate-500 mt-2">Arah: <span id="wind-dir" class="font-semibold text-slate-700">--</span></p>
+                    <p class="text-xs text-slate-400 mt-1" id="wind-label">—</p>
+                </div>
+
+                <!-- Kondisi -->
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 card-hover">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Kondisi</p>
+                    <div class="flex items-center space-x-3">
+                        <div id="weather-icon-box" class="text-3xl"><i class="fa-solid fa-circle-question text-slate-300"></i></div>
+                        <h4 id="weather-desc" class="text-base font-bold text-slate-800 leading-tight">—</h4>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-3">Update: <span id="last-update" class="font-medium text-slate-500">--:--</span></p>
+                </div>
+
+            </div>
+
+            <!-- === EXTRA METRICS ROW === -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
+                <div class="bg-white px-4 py-3.5 rounded-xl border border-slate-200 flex items-center space-x-3 card-hover">
+                    <div class="bg-amber-50 text-amber-500 p-2 rounded-lg"><i class="fa-solid fa-sun text-lg"></i></div>
+                    <div>
+                        <p class="text-xs text-slate-400">UV Index</p>
+                        <p id="uv-val" class="text-xl font-bold text-slate-900">--</p>
+                        <p id="uv-label" class="text-xs text-amber-500 font-medium">—</p>
+                    </div>
+                </div>
+                <div class="bg-white px-4 py-3.5 rounded-xl border border-slate-200 flex items-center space-x-3 card-hover">
+                    <div class="bg-sky-50 text-sky-500 p-2 rounded-lg"><i class="fa-solid fa-umbrella text-lg"></i></div>
+                    <div>
+                        <p class="text-xs text-slate-400">Curah Hujan</p>
+                        <p id="rain-val" class="text-xl font-bold text-slate-900">-- <span class="text-xs text-slate-400 font-medium">mm</span></p>
+                        <p class="text-xs text-slate-400">Hari ini</p>
+                    </div>
+                </div>
+                <div class="bg-white px-4 py-3.5 rounded-xl border border-slate-200 flex items-center space-x-3 card-hover">
+                    <div class="bg-orange-50 text-orange-500 p-2 rounded-lg"><i class="fa-solid fa-sunrise text-lg"></i></div>
+                    <div>
+                        <p class="text-xs text-slate-400">Matahari Terbit</p>
+                        <p id="sunrise-val" class="text-xl font-bold text-slate-900">--:--</p>
+                        <p class="text-xs text-slate-400">WIB</p>
+                    </div>
+                </div>
+                <div class="bg-white px-4 py-3.5 rounded-xl border border-slate-200 flex items-center space-x-3 card-hover">
+                    <div class="bg-indigo-50 text-indigo-500 p-2 rounded-lg"><i class="fa-solid fa-sunset text-lg"></i></div>
+                    <div>
+                        <p class="text-xs text-slate-400">Matahari Terbenam</p>
+                        <p id="sunset-val" class="text-xl font-bold text-slate-900">--:--</p>
+                        <p class="text-xs text-slate-400">WIB</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- === CHARTS SECTION === -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+
+                <!-- Temp Chart (Hourly Today) -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 card-hover">
+                    <div class="flex items-center justify-between mb-4">
+                        <div>
+                            <h3 class="font-bold text-slate-800 text-sm">Suhu Hari Ini</h3>
+                            <p class="text-xs text-slate-400">Per-jam, 24 jam ke depan</p>
+                        </div>
+                        <div class="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-lg text-xs font-semibold">°C</div>
+                    </div>
+                    <canvas id="temp-chart"></canvas>
+                </div>
+
+                <!-- Humidity + Wind Chart -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 card-hover">
+                    <div class="flex items-center justify-between mb-4">
+                        <div>
+                            <h3 class="font-bold text-slate-800 text-sm">Kelembapan & Angin</h3>
+                            <p class="text-xs text-slate-400">Per-jam, 24 jam ke depan</p>
+                        </div>
+                        <!-- Tabs -->
+                        <div class="bg-slate-100 rounded-lg p-0.5 flex text-xs font-semibold">
+                            <button class="tab-btn active px-2.5 py-1.5 rounded-md transition-all" onclick="switchHumidWindTab('humidity')" id="tab-humidity">Kelembapan</button>
+                            <button class="tab-btn px-2.5 py-1.5 rounded-md text-slate-500 transition-all" onclick="switchHumidWindTab('wind')" id="tab-wind">Angin</button>
+                        </div>
+                    </div>
+                    <canvas id="humid-wind-chart"></canvas>
+                </div>
+
+            </div>
+
+            <!-- === FORECAST + PRECIP ROW === -->
+            <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-6">
+
+                <!-- 7-Day Forecast -->
+                <div class="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-5 card-hover">
+                    <div class="flex items-center justify-between mb-4">
+                        <div>
+                            <h3 class="font-bold text-slate-800 text-sm">Prakiraan 7 Hari</h3>
+                            <p class="text-xs text-slate-400">Suhu maks/min & kondisi cuaca</p>
+                        </div>
+                    </div>
+                    <div id="forecast-list" class="space-y-2"></div>
+                </div>
+
+                <!-- Rain Chart -->
+                <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 card-hover">
+                    <div class="mb-4">
+                        <h3 class="font-bold text-slate-800 text-sm">Curah Hujan 7 Hari</h3>
+                        <p class="text-xs text-slate-400">Total harian (mm)</p>
+                    </div>
+                    <canvas id="rain-chart"></canvas>
+                </div>
+
+            </div>
+
+            <!-- === AIR QUALITY / COMFORT INDEX === -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 mb-6 card-hover">
+                <div class="flex items-center justify-between mb-4">
+                    <div>
+                        <h3 class="font-bold text-slate-800 text-sm">Indeks Kenyamanan Cuaca</h3>
+                        <p class="text-xs text-slate-400">Berdasarkan suhu, kelembapan, dan kecepatan angin saat ini</p>
+                    </div>
+                    <div id="comfort-badge" class="px-3 py-1 rounded-full text-xs font-bold">—</div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                    <div>
+                        <p class="text-xs text-slate-500 mb-1.5 font-medium">Heat Index (Indeks Panas)</p>
+                        <div class="flex items-end space-x-2">
+                            <span id="heat-index-val" class="text-2xl font-bold text-slate-900">--°C</span>
+                            <span id="heat-index-label" class="text-xs text-slate-500 mb-1">—</span>
+                        </div>
+                        <div class="progress-bar mt-2">
+                            <div id="heat-index-bar" class="progress-fill bg-orange-400" style="width:0%"></div>
+                        </div>
+                    </div>
+                    <div>
+                        <p class="text-xs text-slate-500 mb-1.5 font-medium">Kelembapan Relatif</p>
+                        <div class="flex items-end space-x-2">
+                            <span id="comfort-humidity" class="text-2xl font-bold text-slate-900">--%</span>
+                            <span class="text-xs text-slate-500 mb-1">RH</span>
+                        </div>
+                        <div class="progress-bar mt-2">
+                            <div id="comfort-humidity-bar" class="progress-fill bg-blue-400" style="width:0%"></div>
+                        </div>
+                    </div>
+                    <div>
+                        <p class="text-xs text-slate-500 mb-1.5 font-medium">Wind Chill Index</p>
+                        <div class="flex items-end space-x-2">
+                            <span id="wind-chill-val" class="text-2xl font-bold text-slate-900">--°C</span>
+                            <span class="text-xs text-slate-500 mb-1">efektif</span>
+                        </div>
+                        <div class="progress-bar mt-2">
+                            <div id="wind-chill-bar" class="progress-fill bg-teal-400" style="width:0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+        <!-- END DASHBOARD CONTENT -->
+
+    </main>
+
+    <footer class="bg-white border-t border-slate-200 py-4 mt-auto">
+        <div class="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-2">
+            <span>&copy; 2026 GeoWeather Dashboard — Powered by <a href="https://open-meteo.com" class="text-blue-500 hover:underline">Open-Meteo API</a></span>
+            <span>Data bersifat indikatif. Tidak untuk keperluan kritis.</span>
+        </div>
+    </footer>
+
+    <script>
+    // =============================================
+    //  CONFIG
+    // =============================================
+    const REFRESH_INTERVAL = 30;
+    let countdown = REFRESH_INTERVAL;
+    let timerId = null;
+    let tempChart, humidWindChart, rainChart;
+    let currentHumidWindMode = 'humidity';
+    let hourlyCache = null;
+
+    const locationSelect = document.getElementById('location-select');
+
+    function buildApiUrl(coords) {
+        const [lat, lon] = coords.split(',');
+        const params = new URLSearchParams({
+            latitude: lat,
+            longitude: lon,
+            current: 'temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,apparent_temperature,precipitation',
+            hourly: 'temperature_2m,relative_humidity_2m,wind_speed_10m',
+            daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,uv_index_max,sunrise,sunset',
+            forecast_days: '7',
+            timezone: 'Asia/Jakarta'
+        });
+        return `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
+    }
+
+    // =============================================
+    //  WMO CODE INTERPRETER
+    // =============================================
+    function interpretWeatherCode(code) {
+        if (code === 0)               return { desc: "Cerah",           icon: "fa-sun text-amber-500" };
+        if ([1,2,3].includes(code))   return { desc: "Cerah Berawan",   icon: "fa-cloud-sun text-blue-400" };
+        if ([45,48].includes(code))   return { desc: "Berkabut",        icon: "fa-smog text-slate-400" };
+        if ([51,53,55].includes(code)) return { desc: "Gerimis",        icon: "fa-cloud-drizzle text-blue-400" };
+        if ([61,63,65].includes(code)) return { desc: "Hujan Sedang",   icon: "fa-cloud-rain text-blue-500" };
+        if ([71,73,75,77,85,86].includes(code)) return { desc: "Hujan Es","icon": "fa-snowflake text-sky-300" };
+        if ([80,81,82].includes(code)) return { desc: "Hujan Lebat",    icon: "fa-cloud-showers-heavy text-blue-700" };
+        if ([95,96,99].includes(code)) return { desc: "Badai Petir",    icon: "fa-cloud-bolt text-purple-600" };
+        return { desc: "Berawan",   icon: "fa-cloud text-slate-500" };
+    }
+
+    // =============================================
+    //  HELPERS
+    // =============================================
+    function uvLabel(uv) {
+        if (uv <= 2)  return { text: "Rendah",        color: "text-green-500" };
+        if (uv <= 5)  return { text: "Sedang",         color: "text-yellow-500" };
+        if (uv <= 7)  return { text: "Tinggi",         color: "text-orange-500" };
+        if (uv <= 10) return { text: "Sangat Tinggi",  color: "text-red-500" };
+        return { text: "Ekstrem", color: "text-purple-600" };
+    }
+
+    function humidityLabel(h) {
+        if (h < 30)  return "Sangat Kering";
+        if (h < 60)  return "Nyaman";
+        if (h < 80)  return "Agak Lembap";
+        return "Sangat Lembap";
+    }
+
+    function windLabel(w) {
+        if (w < 20)  return "Sepoi-sepoi";
+        if (w < 40)  return "Angin Sedang";
+        if (w < 60)  return "Angin Kencang";
+        return "Angin Sangat Kencang";
+    }
+
+    function windDirText(deg) {
+        const dirs = ["Utara","Tl-Laut","Timur Laut","Tt-Timur","Timur","Tt-Selatan","Tenggara","Sl-Tenggara","Selatan","Sl-Barat Daya","Barat Daya","Bt-Barat Daya","Barat","Bt-Barat Laut","Barat Laut","Ul-Barat Laut"];
+        return dirs[Math.round(deg / 22.5) % 16];
+    }
+
+    function heatIndex(T, RH) {
+        // Rothfusz regression (simplified for tropical range)
+        const HI = -8.78469475556 + 1.61139411*T + 2.33854883889*RH
+            - 0.14611605*T*RH - 0.012308094*T*T
+            - 0.0164248277778*RH*RH + 0.002211732*T*T*RH
+            + 0.00072546*T*RH*RH - 0.000003582*T*T*RH*RH;
+        return Math.round(HI);
+    }
+
+    function heatIndexLabel(hi) {
+        if (hi < 27)  return { text: "Nyaman",        bg: "bg-green-100 text-green-700" };
+        if (hi < 33)  return { text: "Waspada",       bg: "bg-yellow-100 text-yellow-700" };
+        if (hi < 40)  return { text: "Berbahaya",     bg: "bg-orange-100 text-orange-700" };
+        return { text: "Sangat Berbahaya", bg: "bg-red-100 text-red-700" };
+    }
+
+    function windChill(T, V) {
+        // Wind chill approximation
+        if (V < 5) return T;
+        return Math.round(13.12 + 0.6215*T - 11.37*Math.pow(V, 0.16) + 0.3965*T*Math.pow(V, 0.16));
+    }
+
+    function formatTime(isoStr) {
+        if (!isoStr) return '--';
+        const d = new Date(isoStr);
+        return d.toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit' });
+    }
+
+    function getDayName(dateStr, i) {
+        if (i === 0) return "Hari ini";
+        if (i === 1) return "Besok";
+        const d = new Date(dateStr);
+        return d.toLocaleDateString('id-ID', { weekday:'long' });
+    }
+
+    // =============================================
+    //  CHART UTILITIES
+    // =============================================
+    const chartDefaults = {
+        responsive: true,
+        maintainAspectRatio: true,
+        plugins: { legend: { display: false }, tooltip: { mode: 'index', intersect: false, cornerRadius: 8, padding: 8 } },
+        scales: {
+            x: { grid: { display: false }, ticks: { font: { size: 10, family: 'Plus Jakarta Sans' }, color: '#94a3b8', maxTicksLimit: 8 } },
+            y: { grid: { color: '#f1f5f9' }, ticks: { font: { size: 10, family: 'Plus Jakarta Sans' }, color: '#94a3b8' }, border: { display: false } }
+        }
+    };
+
+    function makeGradient(ctx, top, bottom) {
+        const g = ctx.createLinearGradient(0, 0, 0, 220);
+        g.addColorStop(0, top);
+        g.addColorStop(1, bottom);
+        return g;
+    }
+
+    function buildTempChart(labels, data) {
+        if (tempChart) tempChart.destroy();
+        const ctx = document.getElementById('temp-chart').getContext('2d');
+        const grad = makeGradient(ctx, 'rgba(59,130,246,0.25)', 'rgba(59,130,246,0)');
+        tempChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [{
+                    label: 'Suhu (°C)',
+                    data,
+                    borderColor: '#3b82f6',
+                    backgroundColor: grad,
+                    fill: true,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    pointHoverRadius: 5,
+                    borderWidth: 2.5
+                }]
+            },
+            options: { ...chartDefaults, plugins: { ...chartDefaults.plugins, tooltip: { ...chartDefaults.plugins.tooltip, callbacks: { label: c => ` ${c.raw}°C` } } } }
+        });
+    }
+
+    function buildHumidWindChart(labels, humidData, windData, mode) {
+        if (humidWindChart) humidWindChart.destroy();
+        const ctx = document.getElementById('humid-wind-chart').getContext('2d');
+        const isHumid = mode === 'humidity';
+        const data   = isHumid ? humidData : windData;
+        const color  = isHumid ? '#38bdf8' : '#34d399';
+        const grad   = makeGradient(ctx, isHumid ? 'rgba(56,189,248,0.2)' : 'rgba(52,211,153,0.2)', 'rgba(255,255,255,0)');
+        const unit   = isHumid ? '%' : ' km/h';
+        humidWindChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [{
+                    label: isHumid ? 'Kelembapan (%)' : 'Angin (km/h)',
+                    data,
+                    borderColor: color,
+                    backgroundColor: grad,
+                    fill: true,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    pointHoverRadius: 5,
+                    borderWidth: 2.5
+                }]
+            },
+            options: { ...chartDefaults, plugins: { ...chartDefaults.plugins, tooltip: { ...chartDefaults.plugins.tooltip, callbacks: { label: c => ` ${c.raw}${unit}` } } } }
+        });
+    }
+
+    function buildRainChart(labels, data) {
+        if (rainChart) rainChart.destroy();
+        const ctx = document.getElementById('rain-chart').getContext('2d');
+        rainChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [{
+                    label: 'Hujan (mm)',
+                    data,
+                    backgroundColor: '#bfdbfe',
+                    borderColor: '#3b82f6',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    hoverBackgroundColor: '#93c5fd'
+                }]
+            },
+            options: {
+                ...chartDefaults,
+                plugins: { ...chartDefaults.plugins, tooltip: { ...chartDefaults.plugins.tooltip, callbacks: { label: c => ` ${c.raw} mm` } } },
+                scales: { ...chartDefaults.scales, y: { ...chartDefaults.scales.y, beginAtZero: true } }
+            }
+        });
+    }
+
+    function switchHumidWindTab(mode) {
+        currentHumidWindMode = mode;
+        document.getElementById('tab-humidity').classList.toggle('active', mode === 'humidity');
+        document.getElementById('tab-wind').classList.toggle('active', mode === 'wind');
+        document.getElementById('tab-humidity').classList.toggle('text-slate-500', mode !== 'humidity');
+        document.getElementById('tab-wind').classList.toggle('text-slate-500', mode !== 'wind');
+        if (hourlyCache) {
+            buildHumidWindChart(hourlyCache.labels, hourlyCache.humidity, hourlyCache.wind, mode);
+        }
+    }
+
+    // =============================================
+    //  MAIN FETCH
+    // =============================================
+    async function fetchWeatherData() {
+        toggleLoading(true);
+        hideError();
+
+        const coords = locationSelect.value;
+        const API_URL = buildApiUrl(coords);
+
+        // Update title
+        const locName = locationSelect.options[locationSelect.selectedIndex].text.replace('📍 ','');
+        document.getElementById('loc-title').innerText = `Dashboard Cuaca — ${locName}`;
+
+        try {
+            const response = await fetch(API_URL);
+            if (!response.ok) throw new Error(`HTTP Error! Status: ${response.status}`);
+            const data = await response.json();
+            if (!data.current) throw new Error("Format data API tidak sesuai.");
+
+            updateDashboardUI(data);
+        } catch (err) {
+            console.error("Fetch Error:", err);
+            showError(err.message);
+        } finally {
+            toggleLoading(false);
+            resetTimer();
+        }
+    }
+
+    // =============================================
+    //  UI UPDATE
+    // =============================================
+    function updateDashboardUI(data) {
+        const c = data.current;
+        const daily = data.daily;
+        const hourly = data.hourly;
+
+        // === CURRENT STATS ===
+        document.getElementById('temp-val').innerText       = `${Math.round(c.temperature_2m)}°`;
+        document.getElementById('feels-like').innerText     = `${Math.round(c.apparent_temperature)}°C`;
+        document.getElementById('humidity-val').innerText   = `${c.relative_humidity_2m}%`;
+        document.getElementById('wind-val').innerText       = c.wind_speed_10m;
+        document.getElementById('wind-dir').innerText       = windDirText(c.wind_direction_10m || 0);
+        document.getElementById('rain-val').innerHTML       = `${c.precipitation ?? 0} <span class="text-xs text-slate-400 font-medium">mm</span>`;
+
+        // Progress bars
+        document.getElementById('humidity-bar').style.width   = `${c.relative_humidity_2m}%`;
+        document.getElementById('humidity-label').innerText   = humidityLabel(c.relative_humidity_2m);
+        document.getElementById('wind-label').innerText       = windLabel(c.wind_speed_10m);
+
+        // Condition
+        const cond = interpretWeatherCode(c.weather_code);
+        document.getElementById('weather-desc').innerText = cond.desc;
+        document.getElementById('weather-icon-box').innerHTML = `<i class="fa-solid ${cond.icon}"></i>`;
+
+        // Timestamp
+        const now = new Date();
+        document.getElementById('last-update').innerText = now.toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+
+        // UV (from daily, not available in current params)
+        const uv = daily.uv_index_max?.[0] ?? 0;
+        const uvInfo = uvLabel(uv);
+        document.getElementById('uv-val').innerText     = uv;
+        document.getElementById('uv-label').className   = `text-xs font-medium ${uvInfo.color}`;
+        document.getElementById('uv-label').innerText   = uvInfo.text;
+
+        // Sunrise / Sunset
+        document.getElementById('sunrise-val').innerText = formatTime(daily.sunrise?.[0]);
+        document.getElementById('sunset-val').innerText  = formatTime(daily.sunset?.[0]);
+
+        // === COMFORT INDEX ===
+        const T = c.temperature_2m, RH = c.relative_humidity_2m, V = c.wind_speed_10m;
+        const hi  = heatIndex(T, RH);
+        const hiInfo = heatIndexLabel(hi);
+        const wc  = windChill(T, V);
+
+        document.getElementById('heat-index-val').innerText   = `${hi}°C`;
+        document.getElementById('heat-index-label').innerText = hiInfo.text;
+        document.getElementById('heat-index-bar').style.width = `${Math.min((hi-20)/30*100, 100)}%`;
+        document.getElementById('comfort-humidity').innerText  = `${RH}%`;
+        document.getElementById('comfort-humidity-bar').style.width = `${RH}%`;
+        document.getElementById('wind-chill-val').innerText   = `${wc}°C`;
+        document.getElementById('wind-chill-bar').style.width = `${Math.min((wc)/50*100, 100)}%`;
+
+        const badge = document.getElementById('comfort-badge');
+        badge.className = `px-3 py-1 rounded-full text-xs font-bold ${hiInfo.bg}`;
+        badge.innerText = hiInfo.text;
+
+        // === 7-DAY FORECAST ===
+        const forecastList = document.getElementById('forecast-list');
+        forecastList.innerHTML = '';
+        for (let i = 0; i < 7; i++) {
+            const wc2 = interpretWeatherCode(daily.weather_code[i]);
+            forecastList.innerHTML += `
+                <div class="flex items-center justify-between py-2 border-b border-slate-50 last:border-0">
+                    <div class="w-24 text-sm font-medium text-slate-600">${getDayName(daily.time[i], i)}</div>
+                    <div class="text-base"><i class="fa-solid ${wc2.icon}"></i></div>
+                    <div class="text-xs text-slate-500 w-20 text-center">${wc2.desc}</div>
+                    <div class="text-right">
+                        <span class="text-sm font-bold text-slate-900">${Math.round(daily.temperature_2m_max[i])}°</span>
+                        <span class="text-sm text-slate-400 ml-1">${Math.round(daily.temperature_2m_min[i])}°</span>
+                    </div>
+                </div>`;
+        }
+
+        // === HOURLY CHARTS (24 jam ke depan) ===
+        const now2     = new Date();
+        const curHour  = now2.getHours();
+        const allTimes = hourly.time; // ISO strings
+        
+        // Find current index
+        let startIdx = 0;
+        for (let i = 0; i < allTimes.length; i++) {
+            if (new Date(allTimes[i]) >= now2) { startIdx = i; break; }
+        }
+
+        const slice = 24;
+        const labels   = allTimes.slice(startIdx, startIdx + slice).map(t => new Date(t).toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit' }));
+        const tempData  = hourly.temperature_2m.slice(startIdx, startIdx + slice);
+        const humidData = hourly.relative_humidity_2m.slice(startIdx, startIdx + slice);
+        const windData  = hourly.wind_speed_10m.slice(startIdx, startIdx + slice);
+
+        hourlyCache = { labels, humidity: humidData, wind: windData };
+
+        buildTempChart(labels, tempData);
+        buildHumidWindChart(labels, humidData, windData, currentHumidWindMode);
+
+        // === RAIN CHART (7 hari) ===
+        const rainLabels = daily.time.map((t, i) => getDayName(t, i));
+        buildRainChart(rainLabels, daily.precipitation_sum);
+    }
+
+    // =============================================
+    //  LOADING / ERROR
+    // =============================================
+    function toggleLoading(isLoading) {
+        const skeleton = document.getElementById('skeleton-loader');
+        const content  = document.getElementById('dashboard-content');
+        const icon     = document.getElementById('refresh-icon');
+        skeleton.classList.toggle('hidden', !isLoading);
+        content.classList.toggle('hidden', isLoading);
+        if (isLoading) icon.classList.add('spin'); else icon.classList.remove('spin');
+    }
+
+    function showError(msg) {
+        document.getElementById('error-message').innerText = `${msg} — Mencoba lagi nanti.`;
+        document.getElementById('error-container').classList.remove('hidden');
+    }
+
+    function hideError() {
+        document.getElementById('error-container').classList.add('hidden');
+    }
+
+    // =============================================
+    //  TIMER
+    // =============================================
+    function startTimer() {
+        clearInterval(timerId);
+        timerId = setInterval(() => {
+            countdown--;
+            document.getElementById('timer-text').innerText = `${countdown} dtk`;
+            if (countdown <= 0) fetchWeatherData();
+        }, 1000);
+    }
+
+    function resetTimer() {
+        countdown = REFRESH_INTERVAL;
+        document.getElementById('timer-text').innerText = `${REFRESH_INTERVAL} dtk`;
+        startTimer();
+    }
+
+    // =============================================
+    //  CLOCK
+    // =============================================
+    function startLiveClock() {
+        setInterval(() => {
+            const now = new Date();
+            document.getElementById('live-clock').innerText = now.toLocaleString('id-ID', {
+                weekday:'long', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', second:'2-digit'
+            }) + ' WIB';
+        }, 1000);
+    }
+
+    // =============================================
+    //  INIT
+    // =============================================
+    document.getElementById('refresh-btn').addEventListener('click', fetchWeatherData);
+    locationSelect.addEventListener('change', fetchWeatherData);
+
+    window.addEventListener('DOMContentLoaded', () => {
+        startLiveClock();
+        fetchWeatherData();
+    });
+    </script>
+</body>
+</html>
